@@ -1,0 +1,13 @@
+start_file=start.elf
+fixup_file=fixup.dat
+
+kernel=zImage
+
+# How much memory in MB to assign to the GPU
+gpu_mem=32
+
+# Disable bluetooth completely
+dtoverlay=disable-bt
+
+# Enable i2c-1
+dtparam=i2c_arm=on

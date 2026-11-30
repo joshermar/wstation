@@ -1,0 +1,69 @@
+#!/bin/sh
+
+SENSOR_NAME="aht20"
+I2C_PATH="/sys/bus/i2c/devices/i2c-1"
+SENSOR_PATH="/sys/bus/i2c/devices/1-0038"
+
+start() {
+	echo -n "Instantiating '${SENSOR_NAME}' sensor... "
+
+	for i in $(seq 20); do
+		echo "${SENSOR_NAME}" 0x38 > "${I2C_PATH}"/new_device 2>/dev/null
+
+		# There should be exactly 1 hwmon dir for the sensor
+		hwmon_path="$(find "${SENSOR_PATH}"/hwmon/ -mindepth 1 -maxdepth 1 2>/dev/null)"
+		test -f "${hwmon_path}"/temp1_input && break
+
+		echo "Warning: the sensor is not ready"
+
+		# Tear down before trying again
+		echo 0x38 > "${I2C_PATH}"/delete_device 2>/dev/null
+		sleep 0.5
+	done
+
+	if [ -z "${hwmon_path}" ] || [ ! -e "${hwmon_path}"/temp1_input ]; then
+		echo "Error: Unable to instantiate sensor" >&2
+		exit 1
+	fi
+	echo "The hwmon sensor is ready"
+
+	# Export temp/humidity sysfs paths for CGI scripts
+	export SENSOR_TEMP="${hwmon_path}"/temp1_input
+	export SENSOR_RHUM="${hwmon_path}"/humidity1_input
+
+	# Create runtime conf containing proxy entries for each CGI route we want to forward to "/"
+	:> /run/wstationd.conf
+	echo "P:/json:127.0.0.1:80/cgi-bin/json" >> /run/wstationd.conf
+
+	echo -n "Starting httpd daemon... "
+	start-stop-daemon -S -v -b -m -p /run/wstationd.pid \
+		-x /usr/sbin/httpd -- -f -u nobody:nobody -h /srv/wstationd -c /run/wstationd.conf \
+	&& echo "OK" || echo "FAIL"
+
+}
+
+stop() {
+	echo -n "Tearing down '${SENSOR_NAME}' sensor... "
+	echo 0x38 > "${I2C_PATH}"/delete_device 2>/dev/null \
+	&& echo "OK" || echo "Warning: sensor was not torn down"
+
+	echo -n "Stopping httpd daemon... "
+	start-stop-daemon -K -q -p /run/wstationd.pid  \
+	&& echo "OK" || echo "FAIL"
+}
+
+case "$1" in
+	start)
+		start
+	;;
+	stop)
+		stop
+	;;
+	restart)
+		stop
+		start
+	;;
+	*)
+	echo "Usage: $0 {start|stop|restart}"
+	exit 1
+esac
